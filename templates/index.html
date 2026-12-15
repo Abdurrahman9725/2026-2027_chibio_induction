@@ -798,10 +798,55 @@
           </div>
           <div class="col-5 align-self-center">
               <button id="Pump1Set">Set</button> <button id="Pump1Switch" >Switch</button><button id="Pump1Direction" >Direction</button>
-        
+
           </div>
-      
+
       </div>
+      </div>
+
+     <div style="line-height:25%;">
+        <br>
+      </div>
+
+     <!-- Gravimetric pump calibration. Run the pump for a measured time, weigh what comes out, enter the volume. -->
+     <div id="PumpCalContainer"  class="container" style="border:2px dashed #000000">
+        <div class="row">
+            <div class="col-3 align-self-center">
+             <b><font color="000000">Dose Cal</font></b><br>
+             <select id="PumpCalSelect">
+                       <option value="Pump1">P1</option>
+                       <option value="Pump2">P2</option>
+                       <option value="Pump3">P3</option>
+                       <option value="Pump4">P4</option>
+             </select>
+          </div>
+          <div class="col-3 align-self-center">
+              mL/min: <br>
+              <div id="PumpCalFlow">0</div>
+          </div>
+          <div class="col-3 align-self-center">
+              Run (s): <br>
+              <input id="PumpCalSeconds" type="number" size="8" value=30 style="width: 4em"/>
+          </div>
+          <div class="col-3 align-self-center">
+              <br>
+              <button id="PumpCalRun">Run</button>
+          </div>
+        </div>
+        <div class="row">
+            <div class="col-3 align-self-center">
+              Ran (s): <br>
+              <div id="PumpCalRan">0</div>
+          </div>
+          <div class="col-5 align-self-center">
+              Collected (mL): <br>
+              <input id="PumpCalVolume" type="number" size="8" value=0 style="width: 5em"/>
+          </div>
+          <div class="col-4 align-self-center">
+              <br>
+              <button id="PumpCalSet">Set</button>
+          </div>
+        </div>
       </div>
       
       
@@ -2208,19 +2253,63 @@ function TitleFailure() {
     <script>
         $(function() {
             $('#Pump1Direction').click(function(){
-               
+
                var targetURL = '/Direction/Pump1/0';
                $.ajax({
                    type:'POST',
                    url: targetURL,
-                   success:function(response){ 
+                   success:function(response){
                    getSysData();
                  }
-             }); 
+             });
              })
         });
     </script>
-    
+
+    <!-- Gravimetric pump calibration: timed run, then volume collected -->
+    <script>
+        $(function() {
+            $('#PumpCalRun').click(function(){
+               var pump = $('#PumpCalSelect').val();
+               var secs = $('#PumpCalSeconds').val();
+               var targetURL = '/RunPump/' + pump + '/0/' + secs;
+               $.ajax({
+                   type:'POST',
+                   url: targetURL,
+                   success:function(response){
+                   getSysData();
+                 }
+             });
+             })
+        });
+    </script>
+
+    <script>
+        $(function() {
+            $('#PumpCalSet').click(function(){
+               var pump = $('#PumpCalSelect').val();
+               var secs = $('#PumpCalRan').text();
+               var vol = $('#PumpCalVolume').val();
+               var targetURL = '/CalibratePump/' + pump + '/0/' + secs + '/' + vol;
+               $.ajax({
+                   type:'POST',
+                   url: targetURL,
+                   success:function(response){
+                   getSysData();
+                 }
+             });
+             })
+        });
+    </script>
+
+    <script>
+        $(function() {
+            $('#PumpCalSelect').change(function(){
+               getSysData();
+             })
+        });
+    </script>
+
          <script>
         $(function() {
             $('#Pump2Set').click(function(){
@@ -2723,7 +2812,10 @@ function TitleFailure() {
 
 
 
-google.charts.load('visualization', '1', {packages:['controls'],});
+// NOTE: a second google.charts.load() call for the 'controls' package used to sit here.
+// Calling load() twice with different versions ('current' above vs '1' here) is unsupported and
+// can leave google.visualization.LineChart undefined, so no chart ever draws. Nothing in this
+// page uses the controls package, so the call is removed.
 </script>
 
 

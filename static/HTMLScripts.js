@@ -586,7 +586,7 @@ function updateData(data){
              document.getElementById("Zigzag").setAttribute("style", "")
         }
         document.getElementById("Zigzag").disabled = !TurbidostatOn
-             
+
                
        // Following if statement is for things that should be done only when changing betwix devices.
         if (document.getElementById("FPRefresh").value != data.UIDevice){
@@ -657,6 +657,24 @@ function updateData(data){
 		    if (data.Zigzag.ON==1){
 		  drawChart2(1,7,data.time.record.toString(),data.GrowthRate.record.toString(),"" ,"","","","",'Time (h)','Growth Rate','Growth Rate,')
 		  }
+
+          // Pump dose calibration readout. Deliberately LAST and wrapped: these fields only exist
+          // on an app.py that has the dosing patch, and an exception here must never stop the
+          // charts above from drawing.
+          try {
+              var CalSel = document.getElementById("PumpCalSelect");
+              if (CalSel) {
+                  var CalPump = data[CalSel.value];
+                  var flowBox = document.getElementById("PumpCalFlow");
+                  var ranBox = document.getElementById("PumpCalRan");
+                  var runBtn = document.getElementById("PumpCalRun");
+                  if (flowBox) flowBox.innerHTML = (CalPump && typeof CalPump.FlowRate === "number") ? (CalPump.FlowRate*60.0).toFixed(2) : "n/a";
+                  if (ranBox) ranBox.innerHTML = (CalPump && typeof CalPump.CalSeconds === "number") ? CalPump.CalSeconds.toFixed(2) : "0.00";
+                  if (runBtn) runBtn.disabled = Boolean(data.Experiment.ON);
+              }
+          } catch (e) {
+              console.warn("Pump calibration readout skipped:", e);
+          }
 		  
 
         }
@@ -670,6 +688,16 @@ function updateData(data){
 
 
 function drawChart2(num,plotID,data_x,data_y1,data_y2,data_y3,data_y4,data_y5,data_y6,xlabel,ylabel,DataNames) {
+    // Google Charts loads from www.gstatic.com. If the device has no internet access, or the
+    // library has not finished loading yet, bail out quietly instead of throwing: an exception
+    // in here aborts the whole getSysData callback and freezes every other reading on the page.
+    if (typeof google === "undefined" || !google.visualization || !google.visualization.DataTable) {
+        if (!window.__chartWarned) {
+            window.__chartWarned = true;
+            console.warn("Google Charts not available - charts skipped. Check internet access to www.gstatic.com.");
+        }
+        return;
+    }
     var data = new google.visualization.DataTable();
     
     data.addColumn('number', xlabel);

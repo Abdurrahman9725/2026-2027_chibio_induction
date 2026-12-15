@@ -64,13 +64,13 @@ sysData = {'M0' : {
    'Zigzag': {'ON' : 0, 'Zig' : 0.04,'target' : 0.0,'SwitchPoint' : 0},
    'GrowthRate': {'current' : 0.0,'record' : [],'default' : 2.0},
    'Volume' : {'target' : 20.0,'max' : 50.0, 'min' : 0.0,'ON' : 0},
-   'Pump1' :  {'target' : 0.0,'default' : 0.0,'max': 1.0, 'min' : -1.0, 'direction' : 1.0, 'ON' : 0,'record' : [], 'thread' : 0},
-   'Pump2' :  {'target' : 0.0,'default' : 0.0,'max': 1.0, 'min' : -1.0, 'direction' : 1.0, 'ON' : 0,'record' : [], 'thread' : 0},
-   'Pump3' :  {'target' : 0.0,'default' : 0.0,'max': 1.0, 'min' : -1.0, 'direction' : 1.0, 'ON' : 0,'record' : [], 'thread' : 0},
-   'Pump4' :  {'target' : 0.0,'default' : 0.0,'max': 1.0, 'min' : -1.0, 'direction' : 1.0, 'ON' : 0,'record' : [], 'thread' : 0},
+   'Pump1' :  {'target' : 0.0,'default' : 0.0,'max': 1.0, 'min' : -1.0, 'direction' : 1.0, 'ON' : 0,'record' : [], 'thread' : 0, 'FlowRate' : 0.0, 'CalSeconds' : 0.0, 'Deficit' : 0.0, 'DoseMin' : 0.1, 'DoseMax' : 5.0, 'DoseSplit' : 2.0},
+   'Pump2' :  {'target' : 0.0,'default' : 0.0,'max': 1.0, 'min' : -1.0, 'direction' : 1.0, 'ON' : 0,'record' : [], 'thread' : 0, 'FlowRate' : 0.0, 'CalSeconds' : 0.0, 'Ratio' : 3.0},
+   'Pump3' :  {'target' : 0.0,'default' : 0.0,'max': 1.0, 'min' : -1.0, 'direction' : 1.0, 'ON' : 0,'record' : [], 'thread' : 0, 'FlowRate' : 0.0, 'CalSeconds' : 0.0},
+   'Pump4' :  {'target' : 0.0,'default' : 0.0,'max': 1.0, 'min' : -1.0, 'direction' : 1.0, 'ON' : 0,'record' : [], 'thread' : 0, 'FlowRate' : 0.0, 'CalSeconds' : 0.0},
    'Stir' :  {'target' : 0.0,'default' : 0.5,'max': 1.0, 'min' : 0.0, 'ON' : 0},
    'Light' :  {'target' : 0.0,'default' : 0.5,'max': 1.0, 'min' : 0.0, 'ON' : 0, 'Excite' : 'LEDD', 'record' : []},
-   'Custom' :  {'Status' : 0.0,'default' : 0.0,'Program': 'C1', 'ON' : 0,'param1' : 0, 'param2' : 0, 'param3' : 0.0, 'record' : []},
+   'Custom' :  {'Status' : 0.0,'default' : 0.0,'Program': 'C1', 'ON' : 0,'param1' : 0, 'param2' : 0, 'param3' : 0.0, 'record' : [], 'Step' : 0.0, 'Turnover' : 0.0, 'StepStart' : 0.0},
    'FP1' : {'ON' : 0 ,'LED' : 0,'BaseBand' : 0, 'Emit1Band' : 0,'Emit2Band' : 0,'Base' : 0, 'Emit1' : 0,'Emit2' : 0,'BaseRecord' : 0, 'Emit1Record' : 0,'Emit2Record' : 0 ,'Gain' : 0},
    'FP2' : {'ON' : 0 ,'LED' : 0,'BaseBand' : 0, 'Emit1Band' : 0,'Emit2Band' : 0,'Base' : 0, 'Emit1' : 0,'Emit2' : 0,'BaseRecord' : 0, 'Emit1Record' : 0,'Emit2Record' : 0 ,'Gain' : 0},
    'FP3' : {'ON' : 0 ,'LED' : 0,'BaseBand' : 0, 'Emit1Band' : 0,'Emit2Band' : 0,'Base' : 0, 'Emit1' : 0,'Emit2' : 0,'BaseRecord' : 0, 'Emit1Record' : 0,'Emit2Record' : 0 ,'Gain' : 0},
@@ -266,6 +266,10 @@ def initialise(M):
         sysData[M][PUMP]['target']=sysData[M][PUMP]['default']
         sysData[M][PUMP]['ON']=0
         sysData[M][PUMP]['direction']=1.0
+        sysData[M][PUMP]['CalSeconds']=0.0
+        sysData[M][PUMP]['Deficit']=0.0 #Unspent dose volume carried between cycles; only Pump1 uses it.
+        #Note FlowRate is deliberately NOT reset here. It is a property of the tubing and pump head,
+        #so a gravimetric calibration survives Experiment Reset and only changes when you recalibrate.
         sysDevices[M][PUMP]['threadCount']=0
         sysDevices[M][PUMP]['active']=0
     
@@ -294,6 +298,9 @@ def initialise(M):
     sysData[M]['Custom']['param1']=0.0
     sysData[M]['Custom']['param2']=0.0
     sysData[M]['Custom']['param3']=0.0
+    sysData[M]['Custom']['Step']=0.0 #Staircase state used by program C7.
+    sysData[M]['Custom']['Turnover']=0.0
+    sysData[M]['Custom']['StepStart']=0.0
     
     sysData[M]['OD']['current']=0.0
     sysData[M]['OD']['target']=sysData[M]['OD']['default'];
@@ -921,6 +928,104 @@ def Thermostat(M,item):
     
         
 
+@application.route("/RunPump/<item>/<M>/<seconds>",methods=['POST'])
+def RunPump(M,item,seconds):
+    #Runs one pump at full power for a fixed number of seconds so its output can be weighed.
+    global sysData
+    global sysItems
+    M=str(M)
+    item=str(item)
+    if (M=="0"):
+        M=sysItems['UIDevice']
+    if (item not in ['Pump1','Pump2','Pump3','Pump4']):
+        return ('', 204)
+    try:
+        seconds=float(seconds)
+    except:
+        return ('', 204)
+    if (seconds<=0.0):
+        return ('', 204)
+    if (seconds>120.0): #Long enough for a good weighing, short enough not to hang the interface.
+        seconds=120.0
+    if (sysData[M]['Experiment']['ON']==1): #Otherwise this would fight the experiment's own pump threads.
+        addTerminal(M,'Stop the experiment before calibrating a pump.')
+        return ('', 204)
+    if (sysData[M][item]['ON']==1):
+        addTerminal(M,'Switch ' + str(item) + ' off before calibrating it.')
+        return ('', 204)
+
+    PumpThread=Thread(target = RunPumpTimed, args=(M,item,seconds))
+    PumpThread.setDaemon(True)
+    PumpThread.start();
+    return ('', 204)
+
+
+def RunPumpTimed(M,item,seconds):
+    #Drives a pump at full PWM for a measured time, then stops it, for gravimetric calibration.
+    global sysData
+    global sysItems
+    global sysDevices
+    M=str(M)
+    item=str(item)
+    addTerminal(M,'Calibration: running ' + str(item) + ' for ' + str(seconds) + ' s.')
+
+    sysDevices[M][item]['active']=1
+    if (sysData[M][item]['direction']>=0.0):
+        setPWM(M,'Pumps',sysItems[item]['In1'],1.0,0)
+        setPWM(M,'Pumps',sysItems[item]['In2'],0.0,0)
+    else:
+        setPWM(M,'Pumps',sysItems[item]['In1'],0.0,0)
+        setPWM(M,'Pumps',sysItems[item]['In2'],1.0,0)
+    sysDevices[M][item]['active']=0
+
+    Time1=datetime.now()
+    time.sleep(seconds)
+
+    sysDevices[M][item]['active']=1
+    setPWM(M,'Pumps',sysItems[item]['In1'],0.0,0)
+    setPWM(M,'Pumps',sysItems[item]['In2'],0.0,0)
+    setPWM(M,'Pumps',sysItems[item]['In1'],0.0,0)
+    setPWM(M,'Pumps',sysItems[item]['In2'],0.0,0)
+    sysDevices[M][item]['active']=0
+
+    #Record the time the pump was actually on, including PWM overhead, rather than the time requested.
+    actual=round((datetime.now()-Time1).total_seconds(),2)
+    sysData[M][item]['CalSeconds']=actual
+    addTerminal(M,'Calibration: ' + str(item) + ' ran ' + str(actual) + ' s. Weigh the output and enter it in mL.')
+    return
+
+
+@application.route("/CalibratePump/<item>/<M>/<value>/<value2>",methods=['POST'])
+def CalibratePump(M,item,value,value2):
+    #Converts a timed run and the volume it delivered into a flow rate in mL per second.
+    global sysData
+    global sysItems
+    M=str(M)
+    item=str(item)
+    if (M=="0"):
+        M=sysItems['UIDevice']
+    if (item not in ['Pump1','Pump2','Pump3','Pump4']):
+        return ('', 204)
+    try:
+        seconds=float(value)
+        millilitres=float(value2)
+    except:
+        addTerminal(M,'Pump calibration needs numbers for both the run time and the volume.')
+        return ('', 204)
+
+    if (seconds<=0.0):
+        addTerminal(M,'Run the pump first, then enter the volume collected.')
+        return ('', 204)
+    if (millilitres<=0.0):
+        addTerminal(M,'Collected volume must be greater than zero. Check the pump direction and that the line is primed.')
+        return ('', 204)
+
+    flow=millilitres/seconds
+    sysData[M][item]['FlowRate']=flow
+    addTerminal(M,str(item) + ' flow rate = ' + str(round(flow,4)) + ' mL/s (' + str(round(flow*60.0,2)) + ' mL/min) from ' + str(millilitres) + ' mL in ' + str(seconds) + ' s')
+    return ('', 204)
+
+
 @application.route("/Direction/<item>/<M>",methods=['POST'])
 def direction(M,item):
     #Flips direction of a pump.
@@ -1132,6 +1237,9 @@ def SetCustom(Program,Status):
         sysData[M][item]['param1']=0.0 #Thus parameters get reset each time you restart your program.
         sysData[M][item]['param2']=0.0
         sysData[M][item]['param3']=0.0
+        sysData[M][item]['Step']=0.0 #Staircase state used by program C7.
+        sysData[M][item]['Turnover']=0.0
+        sysData[M][item]['StepStart']=0.0
     return('',204)
 		
         
@@ -1144,7 +1252,7 @@ def CustomProgram(M):
     #Subsequent few lines reads in external parameters from a file if you are using any.
     fname='InputParameters_' + str(M)+'.csv'
 	
-    with open(fname, 'rb') as f:
+    with open(fname, 'r', newline='') as f:
         reader = csv.reader(f)
         listin = list(reader)
     Params=listin[0]
@@ -1296,9 +1404,65 @@ def CustomProgram(M):
             SetOutputOn(M,'UV',1) #Activate UV
             time.sleep(Dose) #Wait for dose to be administered
             SetOutputOn(M,'UV',0) #Deactivate UV
-                
-                
-    
+
+    elif (program=="C7"): #Temperature staircase, advanced by media turnover rather than by the clock. Intended to run alongside Dither (Zigzag) mode.
+        #Params in InputParameters_<M>.csv, one row: T_start,T_step,n_steps,turnovers_per_step,min_minutes_per_step
+        if (len(Params)<5):
+            addTerminal(M,'C7 needs 5 values in ' + fname + ': T_start,T_step,n_steps,turnovers,min_minutes')
+            return
+
+        timept=int(sysData[M]['Custom']['Status']) #Number of cycles since the program was switched on.
+        sysData[M]['Custom']['Status']=timept+1
+
+        T_start=float(Params[0])
+        T_step=float(Params[1])
+        n_steps=int(float(Params[2]))
+        TurnoversWanted=float(Params[3])
+        MinutesWanted=float(Params[4])
+
+        if (timept==0): #Warn once at the start if the rest of the setup is not in place.
+            if (sysData[M]['Thermostat']['ON']==0):
+                addTerminal(M,'C7 warning: thermostat is OFF, so the staircase will set targets but not heat.')
+            if (sysData[M]['Zigzag']['ON']==0):
+                addTerminal(M,'C7 warning: dither is OFF, so no growth rate will be recorded for each step.')
+
+        #Accumulate media turnover from the fall in OD that the previous cycle's inflow pumping caused.
+        #In a well mixed vessel, exchanging a volume fraction dV/V lowers OD by that same fraction, so
+        #summing ln(ODbefore/ODafter) over dilution events counts working volumes exchanged. This needs
+        #no pump flow calibration. Growth during the same cycle partly offsets the fall, so the count
+        #reads slightly low and the staircase waits a little longer than asked, which is the safe direction.
+        try:
+            ODprev=float(sysData[M]['OD']['record'][-1])
+            PumpedLast=abs(float(sysData[M]['Pump1']['record'][-1]))
+        except: #Happens on the first cycle, before anything has been recorded.
+            ODprev=0.0
+            PumpedLast=0.0
+        ODnow=float(sysData[M]['OD']['current'])
+        if (PumpedLast>0.0 and ODprev>0.0 and ODnow>0.0 and ODnow<ODprev):
+            sysData[M]['Custom']['Turnover']=sysData[M]['Custom']['Turnover']+math.log(ODprev/ODnow)
+
+        stepindex=int(sysData[M]['Custom']['Step'])
+        MinutesHere=float(timept-int(sysData[M]['Custom']['StepStart']))*sysData[M]['Experiment']['cycleTime']/60.0
+
+        #Advance only when enough media has been exchanged AND enough time has passed for the growth rate
+        #estimator to have settled. Both conditions must hold, and the staircase holds at its top step.
+        if (sysData[M]['Custom']['Turnover']>=TurnoversWanted and MinutesHere>=MinutesWanted and stepindex<n_steps-1):
+            addTerminal(M,'C7 step ' + str(stepindex+1) + ' done at ' + str(round(T_start+T_step*float(stepindex),1)) + 'C: growth rate ' + str(round(sysData[M]['GrowthRate']['current'],3)) + ' /h after ' + str(round(sysData[M]['Custom']['Turnover'],2)) + ' volumes in ' + str(round(MinutesHere,0)) + ' min')
+            stepindex=stepindex+1
+            sysData[M]['Custom']['Step']=float(stepindex)
+            sysData[M]['Custom']['Turnover']=0.0
+            sysData[M]['Custom']['StepStart']=float(timept)
+            MinutesHere=0.0
+
+        TargetTemp=T_start+T_step*float(stepindex)
+        if (abs(float(sysData[M]['Thermostat']['target'])-TargetTemp)>0.01): #Only touch the thermostat when the setpoint actually changes.
+            SetOutputTarget(M,'Thermostat',TargetTemp)
+            addTerminal(M,'C7 step ' + str(stepindex+1) + ' of ' + str(n_steps) + ': thermostat set to ' + str(TargetTemp) + 'C')
+
+        sysData[M]['Custom']['param1']=TargetTemp #Logged as custom_prog_param1.
+        sysData[M]['Custom']['param2']=float(stepindex+1) #Logged as custom_prog_param2.
+        sysData[M]['Custom']['param3']=sysData[M]['Custom']['Turnover'] #Logged as custom_prog_param3.
+
     return
 
 def CustomLEDCycle(M,LED,Value):
@@ -1972,7 +2136,16 @@ def RegulateOD(M):
     errorTerm=ODTarget-ODNow
     Volume=sysData[M]['Volume']['target']
     
-    PercentPerMin=4*60/Volume #Gain parameter to convert from pump rate to rate of OD reduction.
+    #Gain parameter converting pump duty into rate of OD reduction, per minute.
+    #With a gravimetric calibration we use the real flow; otherwise we keep the original
+    #constant, which assumes 4 mL/s (240 mL/min) at full duty and is usually far too high.
+    FlowIn=float(sysData[M]['Pump1']['FlowRate']) #mL/s at full PWM
+    FlowOut=float(sysData[M]['Pump2']['FlowRate'])
+    Volumetric=(FlowIn>0.0 and FlowOut>0.0) #Dose by volume only when both pumps are calibrated.
+    if Volumetric:
+        PercentPerMin=FlowIn*60.0/Volume
+    else:
+        PercentPerMin=4*60/Volume
 
     if sysData[M]['Experiment']['cycles']<3:
         Pump1=0 #In first few cycles we do precisely no pumping.
@@ -2017,24 +2190,64 @@ def RegulateOD(M):
         if (ODNow-ODPast)>0.04: #This is to counteract noisy jumps in OD measurements from causing mayhem in the regulation algorithm.
             Pump1=0.0
 
-    #Make sure values are in appropriate range. We want to limit the maximum size of pump1 to prevent it from overflowing.
-    if(Pump1>0.02):
-        Pump1=0.02
-    elif(Pump1<0):
+    if(Pump1<0):
         Pump1=0.0
 
     if(sysData[M]['Chemostat']['ON']==1):
         Pump1=float(sysData[M]['Chemostat']['p1'])
 
-    #Set new Pump targets
-    sysData[M]['Pump1']['target']=Pump1*Pump1Direction
-    sysData[M]['Pump2']['target']=(Pump1*4+0.07)*Pump2Direction
+    if Volumetric:
+        #Dose a defined volume each cycle rather than running at a low duty cycle.
+        #Both pumps are driven the same way so one gravimetric protocol calibrates both.
+        OnWindow=sysData[M]['Experiment']['cycleTime']*1.05 #Same window PumpModulation uses.
+        DoseMin=float(sysData[M]['Pump1']['DoseMin'])
+        DoseMax=float(sysData[M]['Pump1']['DoseMax'])
+        #DoseSplit caps how much goes in per cycle, to limit how much fresh media short-circuits
+        #straight to the waste straw. Capping loses no dilution: the controller recomputes the full
+        #volume needed from the current OD each cycle, so the remainder is simply delivered next
+        #cycle and the dilute phase lasts longer. The cost is a shorter free-growth phase and so
+        #fewer growth rate samples, which is why this should not be set much below 1 mL.
+        DoseSplit=float(sysData[M]['Pump1']['DoseSplit'])
+        if (DoseSplit>0.0 and DoseSplit<DoseMax):
+            DoseMax=DoseSplit
+        Ratio=float(sysData[M]['Pump2']['Ratio']) #Outflow volume as a multiple of the feed volume.
 
-    if(sysData[M]['Experiment']['cycles']%5==1): #Every so often we do a big output pump to make sure tubes are clear.
-        sysData[M]['Pump2']['target']=0.25*sysData[M]['Pump2']['direction']
-    
-    
-    
+        DoseIn=Pump1*OnWindow*FlowIn #Volume the controller is asking for, in mL.
+
+        #Doses below the pump's reliable minimum are banked rather than dropped, so a run of small
+        #demands becomes one real dose later and the average dilution rate is preserved.
+        DoseIn=DoseIn+float(sysData[M]['Pump1']['Deficit'])
+        if (DoseIn<DoseMin):
+            sysData[M]['Pump1']['Deficit']=DoseIn
+            DoseIn=0.0
+        else:
+            sysData[M]['Pump1']['Deficit']=0.0
+            if (DoseIn>DoseMax):
+                sysData[M]['Pump1']['Deficit']=0.0 #An over-large demand is capped, not banked, or it would wind up.
+                DoseIn=DoseMax
+
+        DoseOut=Ratio*DoseIn #Outflow is deliberately in excess so the waste straw still sets the level.
+
+        Pump1=DoseIn/(FlowIn*OnWindow) #Back to the duty fraction PumpModulation expects.
+        Pump2=DoseOut/(FlowOut*OnWindow)
+        if (Pump1>1.0):
+            Pump1=1.0
+        if (Pump2>1.0): #Outflow cannot take longer than the cycle; the straw catches the remainder.
+            Pump2=1.0
+            addTerminal(M,'Outflow dose needs longer than one cycle. Use a faster output pump or a lower OD setpoint.')
+
+        sysData[M]['Pump1']['target']=Pump1*Pump1Direction
+        sysData[M]['Pump2']['target']=Pump2*Pump2Direction
+    else:
+        #Legacy duty-based behaviour, used until both pumps have been calibrated.
+        if(Pump1>0.02):
+            Pump1=0.02
+        sysData[M]['Pump1']['target']=Pump1*Pump1Direction
+        sysData[M]['Pump2']['target']=(Pump1*4+0.07)*Pump2Direction
+
+        if(sysData[M]['Experiment']['cycles']%5==1): #Every so often we do a big output pump to make sure tubes are clear.
+            sysData[M]['Pump2']['target']=0.25*sysData[M]['Pump2']['direction']
+
     
     if (sysData[M]['Experiment']['cycles']>15):
         #This section is to check if we have added any liquid recently, if not, then we dont run pump 2 since it won't be needed.
